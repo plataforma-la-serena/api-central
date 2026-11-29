@@ -1,6 +1,6 @@
 import { Global, Module } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
-import { JwtModule } from "@nestjs/jwt";
+import { JwtModule, type JwtSignOptions } from "@nestjs/jwt";
 import { AdminAuthGuard } from "./admin-auth.guard";
 import { AuthController } from "./auth.controller";
 import { AuthService } from "./auth.service";
@@ -13,7 +13,10 @@ import { ServiceTokenGuard } from "./service-token.guard";
       inject: [ConfigService],
       useFactory: (config: ConfigService) => ({
         secret: config.getOrThrow<string>("JWT_SECRET"),
-        signOptions: { expiresIn: "12h" },
+        signOptions: {
+          expiresIn: (config.get<string>("JWT_EXPIRES_IN") ??
+            "12h") as JwtSignOptions["expiresIn"],
+        },
       }),
     }),
   ],

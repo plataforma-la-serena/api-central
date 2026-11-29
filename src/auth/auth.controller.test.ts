@@ -9,12 +9,13 @@ import { ADMIN_COOKIE } from "./auth.constants";
 function makeController(result: unknown) {
   const auth = {
     login: vi.fn().mockResolvedValue(result),
+    revoke: vi.fn().mockResolvedValue(undefined),
   };
   return { auth, controller: new AuthController(auth as unknown as AuthService) };
 }
 
-function request(ip: string) {
-  return { ip } as never;
+function request(ip: string, headers: Record<string, string> = {}) {
+  return { ip, headers } as never;
 }
 
 function response() {
@@ -71,6 +72,46 @@ describe("AuthController", () => {
     await expect(
       controller.login(dto, request(ip), asResponse(response())),
     ).rejects.toMatchObject({ status: HttpStatus.TOO_MANY_REQUESTS });
+  });
+
+  it("usa x-client-ip para separar el rate limit detrás del proxy", async () => {
+    const auth = {
+      login: vi.fn().mockRejectedValue(new UnauthorizedException()),
+    };
+    const controller = new AuthController(auth as unknown as AuthService);
+    const proxyIp = "172.18.0.1";
+
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      await expect(
+        controller.login(
+          dto,
+          request(proxyIp, { "x-client-ip": "203.0.113.10" }),
+          asResponse(response()),
+        ),
+      ).rejects.toBeInstanceOf(UnauthorizedException);
+    }
+
+    await expect(
+      controller.login(
+        dto,
+        request(proxyIp, { "x-client-ip": "203.0.113.11" }),
+        asResponse(response()),
+      ),
+    ).rejects.toBeInstanceOf(UnauthorizedException);
+  });
+
+  it("revoca la sesión al cerrar sesión con un admin autenticado", async () => {
+    const { auth, controller } = makeController({});
+    const res = response();
+
+    await controller.logout(asResponse(res), {
+      id: "admin-1",
+      email: "admin@laserena.local",
+      tokenVersion: 0,
+    });
+
+    expect(auth.revoke).toHaveBeenCalledWith("admin-1");
+    expect(res.clearCookie).toHaveBeenCalledWith(ADMIN_COOKIE, { path: "/" });
   });
 
   it("limpia la cookie al cerrar sesión", () => {

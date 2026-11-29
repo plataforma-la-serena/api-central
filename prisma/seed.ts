@@ -3,36 +3,11 @@ import bcrypt from "bcryptjs";
 
 const prisma = new PrismaClient();
 
-const SAMPLE_APARTMENTS = [
-  {
-    title: "Departamento 01",
-    description:
-      "Dos dormitorios, cocina equipada y balcón. Ideal para familias o grupos de hasta cuatro personas.",
-    pricePerNight: 45000,
-    capacity: 4,
-    features: ["2 dormitorios", "Cocina equipada", "Balcón", "Wi-Fi"],
-    images: [] as string[],
-  },
-  {
-    title: "Departamento 02",
-    description:
-      "Tres dormitorios, living comedor y cocina equipada. Capacidad para seis personas.",
-    pricePerNight: 52000,
-    capacity: 6,
-    features: ["3 dormitorios", "Living comedor", "Cocina equipada", "Wi-Fi"],
-    images: [] as string[],
-  },
-  {
-    title: "Departamento 03",
-    description:
-      "Un dormitorio, cocina integrada y baño completo. Para una o dos personas.",
-    pricePerNight: 38000,
-    capacity: 2,
-    features: ["1 dormitorio", "Cocina integrada", "Baño completo", "Wi-Fi"],
-    images: [] as string[],
-  },
-];
-
+/**
+ * El seed corre en cada arranque del contenedor. ADMIN_EMAIL/ADMIN_PASSWORD
+ * son la fuente de verdad: si el hash guardado ya no coincide con la variable,
+ * se rota la contraseña y se incrementa tokenVersion para revocar sesiones.
+ */
 async function seedAdmin(): Promise<void> {
   const email = process.env.ADMIN_EMAIL;
   const password = process.env.ADMIN_PASSWORD;
@@ -42,25 +17,32 @@ async function seedAdmin(): Promise<void> {
     return;
   }
 
-  const passwordHash = await bcrypt.hash(password, 12);
-  await prisma.admin.upsert({
-    where: { email },
-    update: {},
-    create: { email, passwordHash },
-  });
-}
+  const existing = await prisma.admin.findUnique({ where: { email } });
 
-async function seedApartments(): Promise<void> {
-  const count = await prisma.apartment.count();
-  if (count > 0) {
+  if (!existing) {
+    const passwordHash = await bcrypt.hash(password, 12);
+    await prisma.admin.create({ data: { email, passwordHash } });
     return;
   }
-  await prisma.apartment.createMany({ data: SAMPLE_APARTMENTS });
+
+  const matches = await bcrypt.compare(password, existing.passwordHash);
+  if (matches) {
+    return;
+  }
+
+  const passwordHash = await bcrypt.hash(password, 12);
+  await prisma.admin.update({
+    where: { email },
+    data: {
+      passwordHash,
+      tokenVersion: { increment: 1 },
+    },
+  });
+  console.log("Contraseña admin actualizada desde ADMIN_PASSWORD.");
 }
 
 async function main(): Promise<void> {
   await seedAdmin();
-  await seedApartments();
 }
 
 void main()

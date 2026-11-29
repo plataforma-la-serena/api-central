@@ -12,6 +12,7 @@ import {
   UseGuards,
 } from "@nestjs/common";
 import type { Request, Response } from "express";
+import { isIP } from "node:net";
 import { AdminAuthGuard } from "./admin-auth.guard";
 import {
   ADMIN_COOKIE,
@@ -29,6 +30,21 @@ const loginAttempts = new Map<
   string,
   { count: number; resetAt: number }
 >();
+
+/**
+ * api-central solo es accesible desde los servicios internos. El front reenvía
+ * la IP real del visitante en x-client-ip; si no viene o no es válida, se usa
+ * la IP de la conexión (front/bot) para no perder el límite.
+ */
+function clientKey(request: Request): string {
+  const header = request.headers?.["x-client-ip"];
+  const raw = Array.isArray(header) ? header[0] : header;
+  const candidate = raw?.split(",")[0]?.trim();
+  if (candidate && isIP(candidate) !== 0) {
+    return candidate;
+  }
+  return request.ip ?? "desconocida";
+}
 
 function registerAttempt(ip: string): void {
   const now = Date.now();
@@ -74,7 +90,7 @@ export class AuthController {
     @Req() request: Request,
     @Res({ passthrough: true }) response: Response,
   ) {
-    const ip = request.ip ?? "desconocida";
+    const ip = clientKey(request);
     registerAttempt(ip);
 
     try {
@@ -90,9 +106,16 @@ export class AuthController {
     }
   }
 
+  @UseGuards(AdminAuthGuard)
   @Post("logout")
   @HttpCode(200)
-  logout(@Res({ passthrough: true }) response: Response) {
+  async logout(
+    @Res({ passthrough: true }) response: Response,
+    @CurrentAdmin() admin?: AdminPayload,
+  ) {
+    if (admin) {
+      await this.auth.revoke(admin.id);
+    }
     response.clearCookie(ADMIN_COOKIE, { path: "/" });
     return { ok: true };
   }

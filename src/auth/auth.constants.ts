@@ -3,6 +3,7 @@ export const ADMIN_COOKIE = "ls_admin";
 export interface AdminPayload {
   id: string;
   email: string;
+  tokenVersion: number;
 }
 
 export interface CookieOptions {
