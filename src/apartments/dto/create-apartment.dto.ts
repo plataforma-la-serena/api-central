@@ -40,7 +40,7 @@ export class CreateApartmentDto {
 
   @IsOptional()
   @IsArray()
-  @ArrayMaxSize(12)
+  @ArrayMaxSize(10)
   @IsString({ each: true })
   @MaxLength(500, { each: true })
   images?: string[];
