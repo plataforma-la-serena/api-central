@@ -22,6 +22,18 @@ const contextSelect = {
   coverIndex: true,
 } satisfies Prisma.ApartmentSelect;
 
+const MEDIA_URL = /^\/media\/([a-z0-9-]{8,64})$/i;
+
+function mediaIds(images: string[] | undefined): string[] {
+  return [
+    ...new Set(
+      (images ?? [])
+        .map((url) => url.match(MEDIA_URL)?.[1])
+        .filter((id): id is string => Boolean(id)),
+    ),
+  ];
+}
+
 @Injectable()
 export class ApartmentsService {
   constructor(private readonly prisma: PrismaService) {}
@@ -46,14 +58,37 @@ export class ApartmentsService {
   }
 
   async update(id: string, dto: UpdateApartmentDto) {
-    await this.findOne(id);
-    return this.prisma.apartment.update({ where: { id }, data: dto });
+    const current = await this.findOne(id);
+    const updated = await this.prisma.apartment.update({
+      where: { id },
+      data: dto,
+    });
+
+    if (dto.images) {
+      const next = new Set(mediaIds(dto.images));
+      const removed = mediaIds(current.images).filter((imageId) => !next.has(imageId));
+      await this.deleteOrphanedImages(removed);
+    }
+
+    return updated;
   }
 
   async remove(id: string) {
-    await this.findOne(id);
+    const apartment = await this.findOne(id);
     await this.prisma.apartment.delete({ where: { id } });
+    await this.deleteOrphanedImages(mediaIds(apartment.images));
     return { ok: true };
+  }
+
+  private async deleteOrphanedImages(ids: string[]): Promise<void> {
+    for (const id of ids) {
+      const stillUsed = await this.prisma.apartment.count({
+        where: { images: { has: `/media/${id}` } },
+      });
+      if (stillUsed === 0) {
+        await this.prisma.apartmentImage.deleteMany({ where: { id } });
+      }
+    }
   }
 
   async availability(id: string, query: AvailabilityQueryDto) {

@@ -5,12 +5,14 @@ import {
   HttpCode,
   HttpException,
   HttpStatus,
+  Logger,
   Post,
   Req,
   Res,
   UseGuards,
 } from "@nestjs/common";
 import type { Request, Response } from "express";
+import { isIP } from "node:net";
 import { AdminAuthGuard } from "./admin-auth.guard";
 import {
   ADMIN_COOKIE,
@@ -23,10 +25,26 @@ import { LoginDto } from "./dto/login.dto";
 
 const LOGIN_WINDOW_MS = 10 * 60 * 1000;
 const LOGIN_MAX_ATTEMPTS = 10;
+const logger = new Logger("AuthController");
 const loginAttempts = new Map<
   string,
   { count: number; resetAt: number }
 >();
+
+/**
+ * api-central solo es accesible desde los servicios internos. El front reenvía
+ * la IP real del visitante en x-client-ip; si no viene o no es válida, se usa
+ * la IP de la conexión (front/bot) para no perder el límite.
+ */
+function clientKey(request: Request): string {
+  const header = request.headers?.["x-client-ip"];
+  const raw = Array.isArray(header) ? header[0] : header;
+  const candidate = raw?.split(",")[0]?.trim();
+  if (candidate && isIP(candidate) !== 0) {
+    return candidate;
+  }
+  return request.ip ?? "desconocida";
+}
 
 function registerAttempt(ip: string): void {
   const now = Date.now();
@@ -46,6 +64,7 @@ function registerAttempt(ip: string): void {
   }
 
   if (record.count >= LOGIN_MAX_ATTEMPTS) {
+    logger.warn({ ip }, "login bloqueado por rate limit");
     throw new HttpException(
       "Demasiados intentos. Probá más tarde.",
       HttpStatus.TOO_MANY_REQUESTS,
@@ -71,7 +90,7 @@ export class AuthController {
     @Req() request: Request,
     @Res({ passthrough: true }) response: Response,
   ) {
-    const ip = request.ip ?? "desconocida";
+    const ip = clientKey(request);
     registerAttempt(ip);
 
     try {
@@ -81,13 +100,22 @@ export class AuthController {
       return result;
     } catch (error) {
       recordFailure(ip);
+      // Nunca se registra la contraseña ni se confirma si el email existe.
+      logger.warn({ ip, email: dto.email }, "login fallido");
       throw error;
     }
   }
 
+  @UseGuards(AdminAuthGuard)
   @Post("logout")
   @HttpCode(200)
-  logout(@Res({ passthrough: true }) response: Response) {
+  async logout(
+    @Res({ passthrough: true }) response: Response,
+    @CurrentAdmin() admin?: AdminPayload,
+  ) {
+    if (admin) {
+      await this.auth.revoke(admin.id);
+    }
     response.clearCookie(ADMIN_COOKIE, { path: "/" });
     return { ok: true };
   }

@@ -31,6 +31,7 @@ export class AuthService {
     const token = await this.jwt.signAsync({
       sub: admin.id,
       email: admin.email,
+      tokenVersion: admin.tokenVersion,
     });
 
     return {
@@ -41,5 +42,12 @@ export class AuthService {
         createdAt: admin.createdAt,
       },
     };
+  }
+
+  async revoke(id: string): Promise<void> {
+    await this.prisma.admin.update({
+      where: { id },
+      data: { tokenVersion: { increment: 1 } },
+    });
   }
 }

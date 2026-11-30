@@ -6,6 +6,7 @@ import {
 } from "@nestjs/common";
 import { JwtService } from "@nestjs/jwt";
 import type { Request } from "express";
+import { PrismaService } from "../prisma/prisma.service";
 import { ADMIN_COOKIE, AdminPayload } from "./auth.constants";
 
 type AdminRequest = Request & { admin?: AdminPayload };
@@ -19,7 +20,10 @@ function bearerToken(header?: string): string | undefined {
 
 @Injectable()
 export class AdminAuthGuard implements CanActivate {
-  constructor(private readonly jwt: JwtService) {}
+  constructor(
+    private readonly jwt: JwtService,
+    private readonly prisma: PrismaService,
+  ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest<AdminRequest>();
@@ -31,12 +35,30 @@ export class AdminAuthGuard implements CanActivate {
     }
 
     try {
-      const payload = await this.jwt.verifyAsync<{ sub: string; email: string }>(
-        token,
-      );
-      request.admin = { id: payload.sub, email: payload.email };
+      const payload = await this.jwt.verifyAsync<{
+        sub: string;
+        email: string;
+        tokenVersion?: number;
+      }>(token);
+      const admin = await this.prisma.admin.findUnique({
+        where: { id: payload.sub },
+        select: { id: true, email: true, tokenVersion: true },
+      });
+
+      if (!admin || admin.tokenVersion !== (payload.tokenVersion ?? 0)) {
+        throw new UnauthorizedException("Sesión inválida o expirada");
+      }
+
+      request.admin = {
+        id: admin.id,
+        email: admin.email,
+        tokenVersion: admin.tokenVersion,
+      };
       return true;
-    } catch {
+    } catch (error) {
+      if (error instanceof UnauthorizedException) {
+        throw error;
+      }
       throw new UnauthorizedException("Sesión inválida o expirada");
     }
   }
