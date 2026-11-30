@@ -40,6 +40,8 @@ model Apartment {
   images        String[] @default([])
   coverIndex    Int      @default(0) @map("cover_index")
   isActive      Boolean  @default(true) @map("is_active")
+  latitude      Float?
+  longitude     Float?
   createdAt     DateTime @default(now()) @map("created_at")
   updatedAt     DateTime @updatedAt @map("updated_at")
 

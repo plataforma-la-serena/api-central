@@ -54,11 +54,16 @@ export class ApartmentsService {
   }
 
   create(dto: CreateApartmentDto) {
+    this.assertLocation(dto.latitude, dto.longitude);
     return this.prisma.apartment.create({ data: dto });
   }
 
   async update(id: string, dto: UpdateApartmentDto) {
     const current = await this.findOne(id);
+    this.assertLocation(
+      dto.latitude === undefined ? current.latitude : dto.latitude,
+      dto.longitude === undefined ? current.longitude : dto.longitude,
+    );
     const updated = await this.prisma.apartment.update({
       where: { id },
       data: dto,
@@ -78,6 +83,19 @@ export class ApartmentsService {
     await this.prisma.apartment.delete({ where: { id } });
     await this.deleteOrphanedImages(mediaIds(apartment.images));
     return { ok: true };
+  }
+
+  private assertLocation(
+    latitude: number | null | undefined,
+    longitude: number | null | undefined,
+  ): void {
+    const hasLatitude = typeof latitude === "number";
+    const hasLongitude = typeof longitude === "number";
+    if (hasLatitude !== hasLongitude) {
+      throw new BadRequestException(
+        "Latitud y longitud deben informarse juntas",
+      );
+    }
   }
 
   private async deleteOrphanedImages(ids: string[]): Promise<void> {

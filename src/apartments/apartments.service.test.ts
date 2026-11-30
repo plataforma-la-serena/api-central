@@ -1,3 +1,4 @@
+import { BadRequestException } from "@nestjs/common";
 import { describe, expect, it, vi } from "vitest";
 import type { PrismaService } from "../prisma/prisma.service";
 import { ApartmentsService } from "./apartments.service";
@@ -72,5 +73,86 @@ describe("ApartmentsService image lifecycle", () => {
     await serviceWith(prisma).update("a1", { images: [] });
 
     expect(prisma.apartmentImage.deleteMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("ApartmentsService location", () => {
+  const base = {
+    id: "a1",
+    images: [],
+    latitude: null as number | null,
+    longitude: null as number | null,
+  };
+
+  function locationService(overrides: Partial<typeof base> = {}) {
+    const current = { ...base, ...overrides };
+    const prisma = {
+      apartment: {
+        findUnique: vi.fn().mockResolvedValue(current),
+        create: vi.fn().mockImplementation(({ data }) => ({ ...current, ...data })),
+        update: vi
+          .fn()
+          .mockImplementation(({ data }) => ({ ...current, ...data })),
+      },
+      apartmentImage: {
+        deleteMany: vi.fn(),
+      },
+    };
+
+    return { service: serviceWith(prisma), prisma };
+  }
+
+  it("rechaza crear una ubicación con solo latitud", () => {
+    const { service } = locationService();
+
+    expect(() => service.create({ latitude: -29.9 } as never)).toThrow(
+      BadRequestException,
+    );
+  });
+
+  it("permite crear sin ubicación", () => {
+    const { service } = locationService();
+
+    expect(() => service.create({} as never)).not.toThrow();
+  });
+
+  it("rechaza borrar solo una de las dos coordenadas", async () => {
+    const { service, prisma } = locationService({
+      latitude: -29.9,
+      longitude: -71.2,
+    });
+
+    await expect(
+      service.update("a1", { latitude: null } as never),
+    ).rejects.toThrow(BadRequestException);
+    expect(prisma.apartment.update).not.toHaveBeenCalled();
+  });
+
+  it("acepta latitud y longitud juntas", async () => {
+    const { service, prisma } = locationService();
+
+    await service.update("a1", {
+      latitude: -29.9,
+      longitude: -71.2,
+    } as never);
+
+    expect(prisma.apartment.update).toHaveBeenCalledWith({
+      where: { id: "a1" },
+      data: { latitude: -29.9, longitude: -71.2 },
+    });
+  });
+
+  it("acepta borrar la ubicación completa", async () => {
+    const { service, prisma } = locationService({
+      latitude: -29.9,
+      longitude: -71.2,
+    });
+
+    await service.update("a1", {
+      latitude: null,
+      longitude: null,
+    } as never);
+
+    expect(prisma.apartment.update).toHaveBeenCalled();
   });
 });
