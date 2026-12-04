@@ -121,13 +121,14 @@ export class ChatService {
 
   async dueFollowups(now = new Date()): Promise<DueFollowup[]> {
     const minDate = new Date(now.getTime() - FOLLOWUP_MAX_MS);
+    const maxDate = new Date(now.getTime() - FOLLOWUP_AFTER_MS);
     const sessions = await this.prisma.chatSession.findMany({
       where: {
         botActive: true,
         wantsHuman: false,
         followupSentAt: null,
         followupOptOut: false,
-        lastInteraction: { gte: minDate },
+        lastInteraction: { gte: minDate, lte: maxDate },
       },
       include: {
         messages: { orderBy: { createdAt: "desc" }, take: 12 },
@@ -149,6 +150,12 @@ export class ChatService {
 
       const age = now.getTime() - lastUser.createdAt.getTime();
       if (age < FOLLOWUP_AFTER_MS || age > FOLLOWUP_MAX_MS) {
+        return [];
+      }
+
+      // Si el bot respondió hace poco, hay que darle tiempo al cliente.
+      const lastMessageAge = now.getTime() - lastMessage.createdAt.getTime();
+      if (lastMessageAge < FOLLOWUP_AFTER_MS) {
         return [];
       }
 

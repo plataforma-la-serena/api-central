@@ -300,3 +300,30 @@ describe("ChatService.markFollowupSent", () => {
     expect(tx.chatMessage.create).not.toHaveBeenCalled();
   });
 });
+
+describe("ChatService.dueFollowups — último mensaje", () => {
+  it("espera si el bot respondió hace menos de 24 h", async () => {
+    const prisma = {
+      chatSession: {
+        findMany: vi.fn().mockResolvedValue([
+          followupSession({
+            messages: [
+              {
+                role: "ASSISTANT",
+                content: "Te paso las opciones.",
+                createdAt: new Date("2026-12-03T12:00:00.000Z"),
+              },
+              {
+                role: "USER",
+                content: "¿Hay disponibilidad?",
+                createdAt: new Date("2026-12-02T12:00:00.000Z"),
+              },
+            ],
+          }),
+        ]),
+      },
+    };
+
+    expect(await serviceWith(prisma).dueFollowups(NOW)).toEqual([]);
+  });
+});
