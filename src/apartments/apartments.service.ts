@@ -20,7 +20,17 @@ const contextSelect = {
   features: true,
   images: true,
   coverIndex: true,
+  latitude: true,
+  longitude: true,
 } satisfies Prisma.ApartmentSelect;
+
+interface BlockedRange {
+  startDate: string;
+  endDate: string;
+  type: "booking" | "block";
+  status?: string;
+  reason?: string | null;
+}
 
 const MEDIA_URL = /^\/media\/([a-z0-9-]{8,64})$/i;
 
@@ -144,12 +154,79 @@ export class ApartmentsService {
     return { ok: true };
   }
 
-  context() {
-    return this.prisma.apartment.findMany({
+  async context() {
+    const apartments = await this.prisma.apartment.findMany({
       where: { isActive: true },
       orderBy: { createdAt: "asc" },
       select: contextSelect,
     });
+
+    if (apartments.length === 0) {
+      return [];
+    }
+
+    const today = new Date();
+    today.setUTCHours(0, 0, 0, 0);
+    const horizon = addDays(today, 365);
+    const apartmentIds = apartments.map((apartment) => apartment.id);
+    const window = {
+      apartmentId: { in: apartmentIds },
+      startDate: { lte: horizon },
+      endDate: { gte: today },
+    };
+
+    const [bookings, blocks] = await Promise.all([
+      this.prisma.booking.findMany({
+        where: {
+          ...window,
+          status: { in: ["PENDING", "CONFIRMED"] },
+        },
+        select: {
+          apartmentId: true,
+          startDate: true,
+          endDate: true,
+          status: true,
+        },
+        orderBy: { startDate: "asc" },
+      }),
+      this.prisma.availabilityBlock.findMany({
+        where: window,
+        select: {
+          apartmentId: true,
+          startDate: true,
+          endDate: true,
+          reason: true,
+        },
+        orderBy: { startDate: "asc" },
+      }),
+    ]);
+
+    const ranges = new Map<string, BlockedRange[]>();
+    for (const booking of bookings) {
+      const list = ranges.get(booking.apartmentId) ?? [];
+      list.push({
+        startDate: toIsoDate(booking.startDate),
+        endDate: toIsoDate(booking.endDate),
+        type: "booking",
+        status: booking.status,
+      });
+      ranges.set(booking.apartmentId, list);
+    }
+    for (const block of blocks) {
+      const list = ranges.get(block.apartmentId) ?? [];
+      list.push({
+        startDate: toIsoDate(block.startDate),
+        endDate: toIsoDate(block.endDate),
+        type: "block",
+        reason: block.reason,
+      });
+      ranges.set(block.apartmentId, list);
+    }
+
+    return apartments.map((apartment) => ({
+      ...apartment,
+      blockedRanges: ranges.get(apartment.id) ?? [],
+    }));
   }
 
   private async findRanges(id: string, from: Date, to: Date) {

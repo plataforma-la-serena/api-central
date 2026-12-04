@@ -156,3 +156,77 @@ describe("ApartmentsService location", () => {
     expect(prisma.apartment.update).toHaveBeenCalled();
   });
 });
+
+describe("ApartmentsService context", () => {
+  it("incluye reservas y bloqueos en el contexto de la IA", async () => {
+    const prisma = {
+      apartment: {
+        findMany: vi.fn().mockResolvedValue([
+          {
+            id: "a1",
+            title: "Dpto. Gladys Piso 3",
+            description: "Dos dormitorios",
+            pricePerNight: 55000,
+            capacity: 4,
+            features: ["Wi-Fi"],
+            images: [],
+            coverIndex: 0,
+            latitude: -29.93,
+            longitude: -71.27,
+          },
+        ]),
+      },
+      booking: {
+        findMany: vi.fn().mockResolvedValue([
+          {
+            apartmentId: "a1",
+            startDate: new Date("2026-12-31T00:00:00Z"),
+            endDate: new Date("2027-01-02T00:00:00Z"),
+            status: "CONFIRMED",
+          },
+        ]),
+      },
+      availabilityBlock: {
+        findMany: vi.fn().mockResolvedValue([
+          {
+            apartmentId: "a1",
+            startDate: new Date("2027-02-10T00:00:00Z"),
+            endDate: new Date("2027-02-12T00:00:00Z"),
+            reason: "Mantenimiento",
+          },
+        ]),
+      },
+    };
+
+    const result = await serviceWith(prisma).context();
+
+    expect(result).toHaveLength(1);
+    expect(result[0].blockedRanges).toEqual([
+      {
+        startDate: "2026-12-31",
+        endDate: "2027-01-02",
+        type: "booking",
+        status: "CONFIRMED",
+      },
+      {
+        startDate: "2027-02-10",
+        endDate: "2027-02-12",
+        type: "block",
+        reason: "Mantenimiento",
+      },
+    ]);
+  });
+
+  it("no consulta reservas si no hay departamentos activos", async () => {
+    const prisma = {
+      apartment: { findMany: vi.fn().mockResolvedValue([]) },
+      booking: { findMany: vi.fn() },
+      availabilityBlock: { findMany: vi.fn() },
+    };
+
+    const result = await serviceWith(prisma).context();
+
+    expect(result).toEqual([]);
+    expect(prisma.booking.findMany).not.toHaveBeenCalled();
+  });
+});
