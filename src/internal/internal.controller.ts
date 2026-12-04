@@ -11,6 +11,7 @@ import { ApartmentsService } from "../apartments/apartments.service";
 import { ServiceTokenGuard } from "../auth/service-token.guard";
 import { ChatService } from "../chat/chat.service";
 import { AppendMessageDto } from "../chat/dto/append-message.dto";
+import { MarkFollowupDto } from "./dto/mark-followup.dto";
 import { UpdateBotDto } from "./dto/update-bot.dto";
 import { UpdateLeadDto } from "./dto/update-lead.dto";
 
@@ -55,5 +56,18 @@ export class InternalController {
   @Get("chat-sessions/:phone/window")
   window(@Param("phone") phone: string) {
     return this.chat.windowByPhone(phone);
+  }
+
+  @Get("followups/due")
+  dueFollowups() {
+    return this.chat.dueFollowups();
+  }
+
+  @Post("followups/:id/sent")
+  markFollowupSent(
+    @Param("id") id: string,
+    @Body() dto: MarkFollowupDto,
+  ) {
+    return this.chat.markFollowupSent(id, dto.content);
   }
 }

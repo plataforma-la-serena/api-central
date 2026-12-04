@@ -2,6 +2,32 @@ import { Injectable, NotFoundException } from "@nestjs/common";
 import { MessageRole, Prisma } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 
+const FOLLOWUP_AFTER_MS = 24 * 60 * 60 * 1000;
+const FOLLOWUP_MAX_MS = 48 * 60 * 60 * 1000;
+
+const FOLLOWUP_INTEREST =
+  /(disponib|precio|valor|cu[aá]nto|reserv|alquil|arriend|fecha|noche|temporada|enero|febrero|marzo|diciembre|vacaciones)/i;
+const FOLLOWUP_OPT_OUT =
+  /^(no|no,|no gracias|gracias|listo|ya reserv|ya consegui|no me interesa|basta|no molestar)/i;
+const AFFIRMATIVE =
+  /^(si|dale|ok|okay|de una|por favor|confirmo|claro|listo|obvio|perfecto|hacelo)\b/i;
+
+export interface DueFollowup {
+  id: string;
+  phoneNumber: string;
+  customerName: string | null;
+  lastUserMessageAt: string;
+  wantsReservation: boolean;
+}
+
+function normalizeText(text: string): string {
+  return text
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim();
+}
+
 @Injectable()
 export class ChatService {
   constructor(private readonly prisma: PrismaService) {}
@@ -90,6 +116,107 @@ export class ChatService {
     return this.prisma.chatSession.update({
       where: { id: session.id },
       data: { botActive },
+    });
+  }
+
+  async dueFollowups(now = new Date()): Promise<DueFollowup[]> {
+    const minDate = new Date(now.getTime() - FOLLOWUP_MAX_MS);
+    const sessions = await this.prisma.chatSession.findMany({
+      where: {
+        botActive: true,
+        wantsHuman: false,
+        followupSentAt: null,
+        followupOptOut: false,
+        lastInteraction: { gte: minDate },
+      },
+      include: {
+        messages: { orderBy: { createdAt: "desc" }, take: 12 },
+      },
+    });
+
+    return sessions.flatMap((session) => {
+      const lastMessage = session.messages[0];
+      const lastUser = session.messages.find(
+        (message) => message.role === MessageRole.USER,
+      );
+
+      if (!lastMessage || !lastUser) {
+        return [];
+      }
+      if (lastMessage.role === MessageRole.OPERATOR) {
+        return [];
+      }
+
+      const age = now.getTime() - lastUser.createdAt.getTime();
+      if (age < FOLLOWUP_AFTER_MS || age > FOLLOWUP_MAX_MS) {
+        return [];
+      }
+
+      const operatorReplied = session.messages.some(
+        (message) =>
+          message.role === MessageRole.OPERATOR &&
+          message.createdAt > lastUser.createdAt,
+      );
+      if (operatorReplied) {
+        return [];
+      }
+
+      const text = normalizeText(lastUser.content);
+      if (FOLLOWUP_OPT_OUT.test(text)) {
+        return [];
+      }
+
+      const lastAssistant = session.messages.find(
+        (message) => message.role === MessageRole.ASSISTANT,
+      );
+      const assistantOffered =
+        lastAssistant !== undefined &&
+        /(disponib|precio|opciones|reserv|fecha|noche|departamento|depto)/i.test(
+          normalizeText(lastAssistant.content),
+        );
+
+      const interested =
+        session.wantsReservation ||
+        FOLLOWUP_INTEREST.test(text) ||
+        (assistantOffered && AFFIRMATIVE.test(text));
+
+      if (!interested) {
+        return [];
+      }
+
+      return [
+        {
+          id: session.id,
+          phoneNumber: session.phoneNumber,
+          customerName: session.customerName,
+          lastUserMessageAt: lastUser.createdAt.toISOString(),
+          wantsReservation: session.wantsReservation,
+        },
+      ];
+    });
+  }
+
+  async markFollowupSent(id: string, content: string) {
+    return this.prisma.$transaction(async (tx) => {
+      const now = new Date();
+      const updated = await tx.chatSession.updateMany({
+        where: { id, followupSentAt: null },
+        data: { followupSentAt: now, lastInteraction: now },
+      });
+
+      if (updated.count === 0) {
+        return { sent: false };
+      }
+
+      await tx.chatMessage.create({
+        data: {
+          sessionId: id,
+          role: MessageRole.ASSISTANT,
+          content,
+        },
+      });
+
+      return { sent: true };
     });
   }
 
